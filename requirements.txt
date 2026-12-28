@@ -1,0 +1,4 @@
+# pinned Python packages (pip --require-hashes --no-deps --only-binary=:all:)
+# hash: SHA-256 of the manylinux x86_64 (abi3) wheel as published on PyPI
+opencv-python-headless==4.14.0.94 \
+    --hash=sha256:5e02669eac0ba67b2a22d7245af1e8ee1a2ef1185ee526a063d8f0555224bd52

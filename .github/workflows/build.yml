@@ -1,0 +1,103 @@
+name: build
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "Dockerfile"
+      - "requirements.txt"
+      - "pins.env"
+      - ".dockerignore"
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: build
+  cancel-in-progress: false
+
+jobs:
+  kep:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      KEP: ghcr.io/tamassandor/gpu-render-torch
+      MAPPA: .
+    steps:
+      - name: Checkout (actions/checkout v4.2.2, pinned commit)
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+
+      - name: Read and check pinned values
+        id: rogz
+        run: |
+          set -euo pipefail
+          while IFS='=' read -r k v; do
+            case "$k" in ''|\#*) continue;; esac
+            case "$k" in ALAP_DIGEST|BLENDER_VERZIO|BLENDER_SHA256|TORCH_VERZIO) ;; *) echo "unknown key: $k"; exit 1;; esac
+            echo "$k=$v" >> "$GITHUB_OUTPUT"
+            declare "$k=$v"
+          done < "$MAPPA/pins.env"
+          [[ "$ALAP_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "ERROR: ALAP_DIGEST not pinned"; exit 1; }
+          [[ "$BLENDER_SHA256" =~ ^[0-9a-f]{64}$ ]] || { echo "ERROR: BLENDER_SHA256 not pinned"; exit 1; }
+          [[ "$BLENDER_VERZIO" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "ERROR: BLENDER_VERZIO format"; exit 1; }
+          [[ "$TORCH_VERZIO" =~ ^[0-9A-Za-z.+-]+$ ]] || { echo "ERROR: TORCH_VERZIO format"; exit 1; }
+          if grep -q KITOLTENDO "$MAPPA/requirements.txt"; then echo "ERROR: requirements.txt hash not pinned"; exit 1; fi
+          echo "cimke=blender${BLENDER_VERZIO}-torch${TORCH_VERZIO}-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+
+      - name: Free disk space on the runner (pytorch base ~6 GB)
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+
+      - name: Log in to GHCR (built-in GITHUB_TOKEN)
+        env:
+          GH_TOKEN_GHCR: ${{ secrets.GITHUB_TOKEN }}
+        run: echo "$GH_TOKEN_GHCR" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+
+      - name: Build + push
+        run: |
+          set -euo pipefail
+          docker buildx create --use --name kep
+          docker buildx build \
+            --platform linux/amd64 \
+            --provenance=false --sbom=false \
+            --build-arg ALAP_DIGEST='${{ steps.rogz.outputs.ALAP_DIGEST }}' \
+            --build-arg BLENDER_VERZIO='${{ steps.rogz.outputs.BLENDER_VERZIO }}' \
+            --build-arg BLENDER_SHA256='${{ steps.rogz.outputs.BLENDER_SHA256 }}' \
+            --label org.opencontainers.image.source="https://github.com/${GITHUB_REPOSITORY}" \
+            --label org.opencontainers.image.revision="${GITHUB_SHA}" \
+            --label org.opencontainers.image.description="PyTorch 2.14.1 (CUDA 12.6) + Blender 4.5 LTS (Cycles) + OpenCV headless, built from official sources" \
+            --tag "$KEP:${{ steps.rogz.outputs.cimke }}" \
+            --metadata-file /tmp/meta.json \
+            --push \
+            "$MAPPA"
+
+      - name: Digest and manifest to the job summary
+        run: |
+          set -euo pipefail
+          DIGEST=$(python3 -c "import json; print(json.load(open('/tmp/meta.json'))['containerimage.digest'])")
+          [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "ERROR: digest"; exit 1; }
+          docker pull -q "$KEP@$DIGEST" >/dev/null
+          JEGYZEK=$(docker run --rm --entrypoint cat "$KEP@$DIGEST" /opt/kep_jegyzek.txt)
+          {
+            echo "## gpu-render-torch"
+            echo ""
+            echo "- tag: \`$KEP:${{ steps.rogz.outputs.cimke }}\`"
+            echo "- **digest: \`$KEP@$DIGEST\`**"
+            echo "- SkyPilot image_id: \`docker:$KEP@$DIGEST\`"
+            echo "- source commit: \`${GITHUB_SHA}\`"
+            echo ""
+            echo '```'
+            echo "$JEGYZEK"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "digest: $KEP@$DIGEST"
+
+      - name: Log out
+        if: always()
+        run: docker logout ghcr.io || true
