@@ -26,5 +26,9 @@ missing or any checksum does not match. The job summary lists the image digest a
 ## Licenses
 
 The files in this repository are released under the MIT License (see `LICENSE`). The image bundles third-party
-software under its own licenses – notably Blender (GNU GPL), PyTorch (BSD-style), OpenCV (Apache-2.0) and Ubuntu
-packages (various). Check those projects' licenses before redistributing the image.
+software under its own licenses – notably Blender (GNU GPL), PyTorch (BSD-style), OpenCV (Apache-2.0), the NVIDIA
+CUDA / cuDNN runtime libraries shipped in the base image (NVIDIA's own license terms) and Ubuntu packages (various).
+Check those projects' licenses before redistributing the image.
+
+Blender's source code for the bundled release is available from the Blender Foundation
+(https://download.blender.org/source/ and https://projects.blender.org/blender/blender).
